@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+import subprocess
 import sys
+import time
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -27,6 +29,8 @@ from config import (
     MIN_AREA_SQFT,
     MIN_FLOOR,
     MIN_PROPERTY_AGE,
+    MODEL_METADATA_PATH,
+    MODEL_PATH,
     PARKING_OPTIONS,
     RAW_DATA_PATH,
     SUPPORTED_CITIES,
@@ -60,6 +64,10 @@ st.markdown(
         [data-testid="stMarkdownContainer"] li,
         [data-testid="stMarkdownContainer"] strong {
             color: #1F2933;
+        }
+        [data-testid="stAlert"] [data-testid="stMarkdownContainer"] p,
+        [data-testid="stAlert"] [data-testid="stMarkdownContainer"] code {
+            color: inherit !important;
         }
         [data-testid="stWidgetLabel"],
         [data-testid="stWidgetLabel"] p,
@@ -245,6 +253,55 @@ def _get_http_session() -> requests.Session:
     if API_BASE_URL.startswith(("http://127.0.0.1", "http://localhost")):
         session.trust_env = False
     return session
+
+
+@st.cache_resource
+def ensure_cloud_backend_running() -> subprocess.Popen | None:
+    """In single-container cloud hosts (Streamlit Cloud), prepare artifacts and start FastAPI."""
+    is_cloud_env = Path("/mount/src").exists() or os.getenv("AUTO_START_BACKEND") == "1"
+    is_local_api = API_BASE_URL.startswith(("http://127.0.0.1", "http://localhost"))
+    if not (is_cloud_env and is_local_api):
+        return None
+
+    # Build dataset and trained model if excluded from git clone
+    if not (RAW_DATA_PATH.exists() and MODEL_PATH.exists() and MODEL_METADATA_PATH.exists()):
+        from src.train_model import train_and_evaluate_models
+
+        train_and_evaluate_models()
+
+    # Check if FastAPI is already up
+    try:
+        with _get_http_session() as session:
+            if session.get(f"{API_BASE_URL}/health", timeout=1).status_code == 200:
+                return None
+    except requests.exceptions.RequestException:
+        pass
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "api.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8000",
+        ],
+        cwd=str(PROJECT_ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    for _ in range(40):
+        try:
+            with _get_http_session() as session:
+                if session.get(f"{API_BASE_URL}/health", timeout=1).status_code == 200:
+                    break
+        except requests.exceptions.RequestException:
+            time.sleep(0.5)
+
+    return proc
 
 
 def fetch_model_info() -> tuple[dict[str, Any] | None, str | None]:
@@ -587,6 +644,7 @@ def render_about_model(model_info: dict[str, Any] | None, info_error: str | None
 
 def main() -> None:
     """Main Streamlit page layout."""
+    ensure_cloud_backend_running()
     render_header()
     model_info, info_error = fetch_model_info()
     payload, predict_clicked = render_property_inputs()
