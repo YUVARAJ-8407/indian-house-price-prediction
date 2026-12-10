@@ -124,6 +124,13 @@ st.markdown(
             border: 1px solid #1E3A5F !important;
             font-weight: 600 !important;
         }
+        button[kind="primary"] *,
+        [data-testid="stBaseButton-primary"] *,
+        [data-testid="stBaseButton-primary"] p,
+        [data-testid="stBaseButton-primary"] span {
+            color: #FFFFFF !important;
+            -webkit-text-fill-color: #FFFFFF !important;
+        }
         button[kind="primary"]:hover,
         [data-testid="stBaseButton-primary"]:hover {
             background-color: #162C49 !important;
